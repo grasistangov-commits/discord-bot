@@ -25,6 +25,15 @@ const WARN_CHANNEL_ID = "1208691437173215256";
 const OWNER_ID = "972882833079156796";
 const WARN_COLOR = 0x5d00a8;
 
+const AFK_CHANNEL_IDS = [
+  "1208691438817116231",
+  "1444402927769882855",
+  "1495512863530553414",
+];
+
+const REQUIRED_MESSAGES = 5;
+const REQUIRED_VOICE_MINUTES = 30;
+
 const COMMAND_ROLES = [
   "1208691436481028138",
   "1208691436481028141",
@@ -41,8 +50,13 @@ const WHITELIST_ROLES = [
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = path.join(__dirname, "..", "..", "data.json");
 
+interface UserActivity {
+  messages: number;
+  voiceMinutes: number;
+}
+
 interface BotData {
-  activity: Record<string, number>;
+  activity: Record<string, UserActivity>;
   whitelist: string[];
   warns: Record<string, number>;
 }
@@ -50,11 +64,20 @@ interface BotData {
 function loadData(): BotData {
   try {
     if (fs.existsSync(DATA_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(DATA_PATH, "utf-8")) as Partial<BotData>;
+      const parsed = JSON.parse(fs.readFileSync(DATA_PATH, "utf-8")) as Record<string, unknown>;
+      const rawActivity = (parsed["activity"] ?? {}) as Record<string, unknown>;
+      const activity: Record<string, UserActivity> = {};
+      for (const [id, val] of Object.entries(rawActivity)) {
+        if (typeof val === "number") {
+          activity[id] = { messages: 0, voiceMinutes: 0 };
+        } else {
+          activity[id] = val as UserActivity;
+        }
+      }
       return {
-        activity: parsed.activity ?? {},
-        whitelist: parsed.whitelist ?? [],
-        warns: parsed.warns ?? {},
+        activity,
+        whitelist: (parsed["whitelist"] as string[]) ?? [],
+        warns: (parsed["warns"] as Record<string, number>) ?? {},
       };
     }
   } catch (err) {
@@ -69,6 +92,17 @@ function saveData(data: BotData): void {
   } catch (err) {
     logger.error({ err }, "Failed to save data.json");
   }
+}
+
+function isActive(activity: UserActivity | undefined): boolean {
+  if (!activity) return false;
+  return activity.messages >= REQUIRED_MESSAGES || activity.voiceMinutes >= REQUIRED_VOICE_MINUTES;
+}
+
+function activitySummary(activity: UserActivity | undefined): string {
+  const msgs = activity?.messages ?? 0;
+  const mins = Math.floor(activity?.voiceMinutes ?? 0);
+  return `${msgs}/${REQUIRED_MESSAGES} Nachrichten • ${mins}/${REQUIRED_VOICE_MINUTES} Min. Voice`;
 }
 
 function hasAnyRole(interaction: ChatInputCommandInteraction, roleIds: string[]): boolean {
@@ -88,15 +122,12 @@ function noPermissionEmbed(): EmbedBuilder {
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
-function daysSince(ts: number): number {
-  return Math.floor((Date.now() - ts) / MS_PER_DAY);
-}
-
-function warnStatus(days: number): string {
-  if (days < 7) return "✅ Aktiv";
-  if (days < 14) return "⚠️ Inaktiv (>7 Tage)";
-  if (days < 21) return "🔶 Inaktiv (>14 Tage)";
-  return "🔴 Inaktiv (>21 Tage)";
+function warnLabel(activity: UserActivity | undefined): string {
+  if (isActive(activity)) return "✅ Aktiv";
+  const msgs = activity?.messages ?? 0;
+  const mins = Math.floor(activity?.voiceMinutes ?? 0);
+  if (msgs === 0 && mins === 0) return "🔴 Inaktiv (keine Aktivität)";
+  return "⚠️ Inaktiv (Schwellwert nicht erreicht)";
 }
 
 async function sendWarnEmbed(
@@ -209,10 +240,13 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.MessageContent,
   ],
   partials: [Partials.Message, Partials.Channel],
 });
+
+const voiceJoinMap = new Map<string, number>();
 
 interface Command {
   data: SlashCommandBuilder;
@@ -281,6 +315,11 @@ const commands: Command[] = [
             name: "Whitelist",
             value: `✅ ${data.whitelist.length} User whitelisted`,
             inline: true,
+          },
+          {
+            name: "Aktivitätsschwellwert",
+            value: `📩 ${REQUIRED_MESSAGES} Nachrichten **oder** 🎙️ ${REQUIRED_VOICE_MINUTES} Min. Voice`,
+            inline: false,
           },
         )
         .setFooter({ text: "Auto Activity System" })
@@ -409,25 +448,21 @@ const commands: Command[] = [
       }
 
       const data = loadData();
-      const now = Date.now();
-      const sevenDays = 7 * MS_PER_DAY;
-
       const activeLines: string[] = [];
       const inactiveLines: string[] = [];
 
       for (const [id, member] of role.members) {
         if (data.whitelist.includes(id)) continue;
 
-        const lastTs = data.activity[id];
-        const lastActive = lastTs ? `<t:${Math.floor(lastTs / 1000)}:R>` : "Nie";
-        const days = lastTs ? daysSince(lastTs) : 999;
-        const status = warnStatus(days);
+        const activity = data.activity[id];
+        const active = isActive(activity);
         const warnLevel = data.warns[id] ?? 0;
-        const warnStr = warnLevel > 0 ? ` 🔴 Warnstufe ${warnLevel}/3` : "";
+        const warnStr = warnLevel > 0 ? ` 🔴 Warn ${warnLevel}/3` : "";
+        const summary = activitySummary(activity);
 
-        const line = `• **${member.displayName}** — zuletzt: ${lastActive} ${status}${warnStr}`;
+        const line = `• **${member.displayName}** — ${summary}${warnStr}`;
 
-        if (lastTs && now - lastTs < sevenDays) {
+        if (active) {
           activeLines.push(line);
         } else {
           inactiveLines.push(line);
@@ -447,7 +482,7 @@ const commands: Command[] = [
             value: inactiveLines.length > 0 ? inactiveLines.join("\n") : "—",
           },
         )
-        .setFooter({ text: "Auto Activity System" })
+        .setFooter({ text: `Aktiv = ${REQUIRED_MESSAGES} Nachrichten oder ${REQUIRED_VOICE_MINUTES} Min. Voice` })
         .setTimestamp();
 
       await interaction.editReply({ embeds: [embed] });
@@ -471,15 +506,48 @@ client.on("messageCreate", (message) => {
 
   const member = message.member;
   if (!member) return;
-
   if (!member.roles.cache.has(ROLE_ID)) return;
 
   const data = loadData();
-
   if (data.whitelist.includes(message.author.id)) return;
 
-  data.activity[message.author.id] = Date.now();
+  if (!data.activity[message.author.id]) {
+    data.activity[message.author.id] = { messages: 0, voiceMinutes: 0 };
+  }
+  data.activity[message.author.id]!.messages += 1;
   saveData(data);
+});
+
+client.on("voiceStateUpdate", (oldState, newState) => {
+  if (newState.guild.id !== GUILD_ID) return;
+
+  const userId = newState.id;
+  const member = newState.member;
+  if (!member || member.user.bot) return;
+  if (!member.roles.cache.has(ROLE_ID)) return;
+
+  const data = loadData();
+  if (data.whitelist.includes(userId)) return;
+
+  const wasTracked =
+    !!oldState.channelId && !AFK_CHANNEL_IDS.includes(oldState.channelId);
+  const isTracked =
+    !!newState.channelId && !AFK_CHANNEL_IDS.includes(newState.channelId);
+
+  if (!wasTracked && isTracked) {
+    voiceJoinMap.set(userId, Date.now());
+  } else if (wasTracked && !isTracked) {
+    const joinedAt = voiceJoinMap.get(userId);
+    if (joinedAt) {
+      const minutes = (Date.now() - joinedAt) / (1000 * 60);
+      if (!data.activity[userId]) {
+        data.activity[userId] = { messages: 0, voiceMinutes: 0 };
+      }
+      data.activity[userId]!.voiceMinutes += minutes;
+      saveData(data);
+      voiceJoinMap.delete(userId);
+    }
+  }
 });
 
 client.on("interactionCreate", async (interaction) => {
@@ -508,6 +576,48 @@ client.on("interactionCreate", async (interaction) => {
   }
 });
 
+function flushVoiceTimes(data: BotData): void {
+  const now = Date.now();
+  for (const [userId, joinedAt] of voiceJoinMap.entries()) {
+    const minutes = (now - joinedAt) / (1000 * 60);
+    if (!data.activity[userId]) {
+      data.activity[userId] = { messages: 0, voiceMinutes: 0 };
+    }
+    data.activity[userId]!.voiceMinutes += minutes;
+    voiceJoinMap.set(userId, now);
+  }
+}
+
+async function sendInactivityDMs(guild: Guild, role: Awaited<ReturnType<typeof guild.roles.cache.get>>) {
+  if (!role) return;
+
+  const data = loadData();
+
+  for (const [id, member] of role.members) {
+    if (data.whitelist.includes(id)) continue;
+    if (isActive(data.activity[id])) continue;
+
+    try {
+      const dmEmbed = new EmbedBuilder()
+        .setTitle("⚠️ Inaktivitätserinnerung")
+        .setColor(WARN_COLOR)
+        .setDescription(
+          `Hallo **${member.displayName}**,\n\ndu wirst diese Woche als **inaktiv** eingestuft.\n\nUm eine Verwarnung zu vermeiden, erfülle bis Montag 00:00 Uhr eine der folgenden Bedingungen:\n\n📩 Mindestens **${REQUIRED_MESSAGES} Nachrichten** senden\n🎙️ Mindestens **${REQUIRED_VOICE_MINUTES} Minuten** in einem Sprachkanal (kein AFK) aktiv sein`,
+        )
+        .addFields({
+          name: "📊 Dein aktueller Stand",
+          value: activitySummary(data.activity[id]),
+        })
+        .setFooter({ text: "Auto Activity System" })
+        .setTimestamp();
+
+      await member.send({ embeds: [dmEmbed] });
+    } catch {
+      logger.warn({ userId: id }, "Could not send DM (DMs likely disabled)");
+    }
+  }
+}
+
 async function postWeeklyReport() {
   const guild = client.guilds.cache.get(GUILD_ID);
   if (!guild) {
@@ -530,8 +640,7 @@ async function postWeeklyReport() {
   }
 
   const data = loadData();
-  const now = Date.now();
-  const sevenDays = 7 * MS_PER_DAY;
+  flushVoiceTimes(data);
 
   const active: string[] = [];
   const inactive: string[] = [];
@@ -540,11 +649,11 @@ async function postWeeklyReport() {
   for (const [id, member] of role.members) {
     if (data.whitelist.includes(id)) continue;
 
-    const lastTs = data.activity[id];
-    const isActive = !!(lastTs && now - lastTs < sevenDays);
+    const activity = data.activity[id];
+    const memberActive = isActive(activity);
 
-    if (isActive) {
-      active.push(member.displayName);
+    if (memberActive) {
+      active.push(`${member.displayName} *(${activitySummary(activity)})*`);
 
       const currentWarn = data.warns[id] ?? 0;
       if (currentWarn > 0) {
@@ -553,7 +662,7 @@ async function postWeeklyReport() {
         await sendUnwarnEmbed(guild, id, botId, currentWarn);
       }
     } else {
-      inactive.push(member.displayName);
+      inactive.push(`${member.displayName} *(${activitySummary(activity)})*`);
 
       const currentWarn = data.warns[id] ?? 0;
       if (currentWarn < 3) {
@@ -564,6 +673,11 @@ async function postWeeklyReport() {
       }
     }
   }
+
+  for (const id of Object.keys(data.activity)) {
+    data.activity[id] = { messages: 0, voiceMinutes: 0 };
+  }
+  saveData(data);
 
   const embed = new EmbedBuilder()
     .setTitle("📊 Weekly Activity Report")
@@ -578,11 +692,22 @@ async function postWeeklyReport() {
         value: inactive.length > 0 ? inactive.map((n) => `• ${n}`).join("\n") : "—",
       },
     )
-    .setFooter({ text: "Auto Activity System" })
+    .setFooter({ text: `Aktiv = ${REQUIRED_MESSAGES} Nachrichten oder ${REQUIRED_VOICE_MINUTES} Min. Voice` })
     .setTimestamp();
 
   await reportChannel.send({ embeds: [embed] });
   logger.info({ active: active.length, inactive: inactive.length }, "Weekly report posted");
+}
+
+async function runSundayDMCheck() {
+  const guild = client.guilds.cache.get(GUILD_ID);
+  if (!guild) return;
+
+  await guild.members.fetch();
+
+  const role = guild.roles.cache.get(ROLE_ID);
+  await sendInactivityDMs(guild, role);
+  logger.info("Sunday DM inactivity reminders sent");
 }
 
 export async function startBot() {
@@ -600,6 +725,9 @@ export async function startBot() {
     body: commands.map((c) => c.data.toJSON()),
   });
   logger.info("Slash commands registered");
+
+  cron.schedule("0 0 * * 0", runSundayDMCheck, { timezone: "Europe/Berlin" });
+  logger.info("Sunday DM check scheduled (Sunday 00:00 Europe/Berlin)");
 
   cron.schedule("0 0 * * 1", postWeeklyReport, { timezone: "Europe/Berlin" });
   logger.info("Weekly report cron scheduled (Monday 00:00 Europe/Berlin)");
