@@ -11,6 +11,7 @@ import {
   ActivityType,
   type ChatInputCommandInteraction,
   type Guild,
+  type GuildMember,
 } from "discord.js";
 import cron from "node-cron";
 import fs from "fs";
@@ -106,7 +107,7 @@ function activitySummary(activity: UserActivity | undefined): string {
 }
 
 function hasAnyRole(interaction: ChatInputCommandInteraction, roleIds: string[]): boolean {
-  const member = interaction.guild?.members.cache.get(interaction.user.id);
+  const member = interaction.member as GuildMember | null;
   if (!member) return false;
   return roleIds.some((id) => member.roles.cache.has(id));
 }
@@ -495,7 +496,7 @@ const commands: Command[] = [
       .setDescription("Zeigt deinen eigenen Aktivitätsstatus dieser Woche") as SlashCommandBuilder,
 
     async execute(interaction) {
-      const member = interaction.guild?.members.cache.get(interaction.user.id);
+      const member = interaction.member as GuildMember | null;
       if (!member || !member.roles.cache.has(ROLE_ID)) {
         await interaction.reply({ embeds: [noPermissionEmbed()], ephemeral: true });
         return;
