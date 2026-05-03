@@ -143,7 +143,7 @@ async function sendWarnEmbed(
         inline: false,
       },
     )
-    .setFooter({ text: "@1208691436481028138" })
+    .setFooter({ text: "Teamleitung" })
     .setTimestamp();
 
   await channel.send({ embeds: [embed] });
@@ -198,7 +198,7 @@ async function sendUnwarnEmbed(
         inline: false,
       },
     )
-    .setFooter({ text: "@1208691436481028138" })
+    .setFooter({ text: "Teamleitung" })
     .setTimestamp();
 
   await channel.send({ embeds: [embed] });
