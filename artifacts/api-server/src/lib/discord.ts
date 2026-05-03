@@ -488,6 +488,60 @@ const commands: Command[] = [
       await interaction.editReply({ embeds: [embed] });
     },
   },
+
+  {
+    data: new SlashCommandBuilder()
+      .setName("activity")
+      .setDescription("Zeigt deinen eigenen Aktivitätsstatus dieser Woche") as SlashCommandBuilder,
+
+    async execute(interaction) {
+      const member = interaction.guild?.members.cache.get(interaction.user.id);
+      if (!member || !member.roles.cache.has(ROLE_ID)) {
+        await interaction.reply({ embeds: [noPermissionEmbed()], ephemeral: true });
+        return;
+      }
+
+      const data = loadData();
+      const userId = interaction.user.id;
+      const activity = data.activity[userId];
+      const active = isActive(activity);
+      const warnLevel = data.warns[userId] ?? 0;
+
+      const msgs = activity?.messages ?? 0;
+      const mins = Math.floor(activity?.voiceMinutes ?? 0);
+
+      const embed = new EmbedBuilder()
+        .setTitle("📊 Deine Aktivität")
+        .setColor(active ? Colors.Green : WARN_COLOR)
+        .setThumbnail(interaction.user.displayAvatarURL())
+        .addFields(
+          {
+            name: "📩 Nachrichten",
+            value: `${msgs} / ${REQUIRED_MESSAGES} ${msgs >= REQUIRED_MESSAGES ? "✅" : "❌"}`,
+            inline: true,
+          },
+          {
+            name: "🎙️ Voice-Zeit",
+            value: `${mins} / ${REQUIRED_VOICE_MINUTES} Min. ${mins >= REQUIRED_VOICE_MINUTES ? "✅" : "❌"}`,
+            inline: true,
+          },
+          {
+            name: "📋 Status",
+            value: active ? "✅ Aktiv" : "❌ Inaktiv",
+            inline: true,
+          },
+          {
+            name: "🔴 Warnstufe",
+            value: `${warnLevel}/3`,
+            inline: true,
+          },
+        )
+        .setFooter({ text: `Aktiv = ${REQUIRED_MESSAGES} Nachrichten oder ${REQUIRED_VOICE_MINUTES} Min. Voice` })
+        .setTimestamp();
+
+      await interaction.reply({ embeds: [embed], ephemeral: true });
+    },
+  },
 ];
 
 const commandCollection = new Collection<string, Command>();
