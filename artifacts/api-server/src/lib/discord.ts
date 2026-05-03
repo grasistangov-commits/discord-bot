@@ -452,19 +452,22 @@ const commands: Command[] = [
       const data = loadData();
       const activeLines: string[] = [];
       const inactiveLines: string[] = [];
+      const whitelistLines: string[] = [];
 
       for (const [id, member] of role.members) {
-        if (data.whitelist.includes(id)) continue;
-
+        const isWhitelisted = data.whitelist.includes(id);
         const activity = data.activity[id];
         const active = isActive(activity);
         const warnLevel = data.warns[id] ?? 0;
         const warnStr = warnLevel > 0 ? ` 🔴 Warn ${warnLevel}/3` : "";
         const summary = activitySummary(activity);
+        const whitelistMarker = isWhitelisted ? " ⭐" : "";
 
-        const line = `• **${member.displayName}** — ${summary}${warnStr}`;
+        const line = `• **${member.displayName}** — ${summary}${warnStr}${whitelistMarker}`;
 
-        if (active) {
+        if (isWhitelisted) {
+          whitelistLines.push(line);
+        } else if (active) {
           activeLines.push(line);
         } else {
           inactiveLines.push(line);
@@ -482,6 +485,10 @@ const commands: Command[] = [
           {
             name: `❌ Inaktiv (${inactiveLines.length})`,
             value: inactiveLines.length > 0 ? inactiveLines.join("\n") : "—",
+          },
+          {
+            name: `⭐ Whitelisted (${whitelistLines.length})`,
+            value: whitelistLines.length > 0 ? whitelistLines.join("\n") : "—",
           },
         )
         .setFooter({ text: `Aktiv = ${REQUIRED_MESSAGES} Nachrichten oder ${REQUIRED_VOICE_MINUTES} Min. Voice` })
