@@ -9,6 +9,7 @@ import {
   EmbedBuilder,
   Colors,
   PermissionFlagsBits,
+  ActivityType,
   type ChatInputCommandInteraction,
 } from "discord.js";
 import cron from "node-cron";
@@ -285,6 +286,7 @@ for (const command of commands) {
 }
 
 client.on("clientReady", (readyClient) => {
+  readyClient.user.setActivity("Byte-V Discord", { type: ActivityType.Watching });
   logger.info({ tag: readyClient.user.tag }, "Discord bot ready");
 });
 
