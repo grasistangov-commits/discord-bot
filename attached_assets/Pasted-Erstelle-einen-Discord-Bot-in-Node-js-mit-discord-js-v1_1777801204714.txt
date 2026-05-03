@@ -1,0 +1,90 @@
+Erstelle einen Discord Bot in Node.js mit discord.js v14.
+
+Der Bot soll ein professionelles Activity + Warnsystem sein (wie AlphaCloud), ohne Teamwarn Command.
+
+========================
+FUNKTIONEN
+========================
+
+1. ACTIVITY TRACKING
+- Speichere jede Nachricht eines Users mit Zeitstempel in data.json
+- Ignoriere Bots
+- Nutze GuildMessages + MessageContent Intents
+
+========================
+2. AUTOMATISCHES WARN-SYSTEM (WICHTIG)
+========================
+Der Bot prüft jede Stunde alle Mitglieder:
+
+Wenn User inaktiv ist:
+- > 7 Tage → gebe Rolle "Warnung 1"
+- > 14 Tage → upgrade auf "Warnung 2"
+- > 21 Tage → upgrade auf "Warnung 3"
+
+REGEL:
+- Der Bot soll die aktuelle Warnstufe automatisch erkennen über Rollen
+- Er soll NICHT doppelt Rollen geben
+- Er soll automatisch upgraden (1 → 2 → 3)
+
+ROLLEN IDS:
+- Warnung 1: 1208691436338548750
+- Warnung 2: 1208691436338548749
+- Warnung 3: 1208691436338548748
+
+========================
+3. EMBED BEI WARNUNG
+========================
+Wenn eine neue Warnung vergeben wird, sende ein Embed in diesen Channel:
+#1208691437173215256
+
+Embed Design:
+- Title: "Team Warn"
+- User: @User
+- Warnstufe: 1/2/3
+- Grund: "Inaktivität"
+- Datum: aktuelles Datum
+- Footer: "Powered by AlphaCloud"
+
+========================
+4. WHITELIST SYSTEM
+========================
+- Command: !whitelist add @user
+- Command: !whitelist remove @user
+- Whitelist User dürfen NICHT verwarnt werden
+- Whitelist wird in data.json gespeichert
+
+========================
+5. TEST COMMAND
+========================
+- Command: !test
+- Bot antwortet mit Embed:
+  "Bot funktioniert korrekt"
+
+========================
+6. ACTIVITY CHECK COMMAND
+========================
+- Command: !activity
+- Nur User mit bestimmter Rolle dürfen den Command nutzen
+- Zeigt Liste:
+  - aktive User (letzte 7 Tage)
+  - inaktive User
+  - Warnstufe jedes Users
+
+========================
+7. TECHNISCH
+========================
+- Alles in einer index.js Datei
+- Express Server auf Port 3000 für UptimeRobot:
+  "/" → "Bot läuft"
+- Keine Slash Commands, nur Prefix Commands (!)
+- Speicherung über JSON (data.json)
+- discord.js v14
+- Intents: Guilds, GuildMessages, MessageContent, GuildMembers
+
+========================
+WICHTIG
+========================
+- Code muss sofort auf Replit laufen
+- Kein Code split in mehrere Dateien
+- Saubere Fehlerbehandlung
+- Performance optimiert für kleine/mittlere Server
