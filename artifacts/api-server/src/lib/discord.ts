@@ -578,42 +578,33 @@ client.on("clientReady", (readyClient) => {
 });
 
 client.on("messageCreate", (message) => {
-  logger.info({ guildId: message.guildId, authorId: message.author.id }, "messageCreate fired");
-  if (message.guildId !== GUILD_ID) { logger.info("skip: wrong guild"); return; }
-  if (message.author.bot) { logger.info("skip: bot"); return; }
+  if (message.guildId !== GUILD_ID) return;
+  if (message.author.bot) return;
 
   const member = message.member;
-  if (!member) { logger.info("skip: no member"); return; }
-
-  const hasRole = member.roles.cache.has(ROLE_ID);
-  logger.info({ userId: member.id, hasRole, roles: [...member.roles.cache.keys()] }, "role check");
-  if (!hasRole) return;
+  if (!member) return;
+  if (!member.roles.cache.has(ROLE_ID)) return;
 
   const data = loadData();
-  if (data.whitelist.includes(message.author.id)) { logger.info("skip: whitelisted"); return; }
+  if (data.whitelist.includes(message.author.id)) return;
 
   if (!data.activity[message.author.id]) {
     data.activity[message.author.id] = { messages: 0, voiceMinutes: 0 };
   }
   data.activity[message.author.id]!.messages += 1;
   saveData(data);
-  logger.info({ userId: message.author.id, messages: data.activity[message.author.id]!.messages }, "message counted");
 });
 
 client.on("voiceStateUpdate", (oldState, newState) => {
-  logger.info({ userId: newState.id, oldChannel: oldState.channelId, newChannel: newState.channelId }, "voiceStateUpdate fired");
-  if (newState.guild.id !== GUILD_ID) { logger.info("skip: wrong guild"); return; }
+  if (newState.guild.id !== GUILD_ID) return;
 
   const userId = newState.id;
   const member = newState.member;
-  if (!member || member.user.bot) { logger.info("skip: no member or bot"); return; }
-
-  const hasRole = member.roles.cache.has(ROLE_ID);
-  logger.info({ userId, hasRole, roles: [...member.roles.cache.keys()] }, "voice role check");
-  if (!hasRole) return;
+  if (!member || member.user.bot) return;
+  if (!member.roles.cache.has(ROLE_ID)) return;
 
   const data = loadData();
-  if (data.whitelist.includes(userId)) { logger.info("skip: whitelisted"); return; }
+  if (data.whitelist.includes(userId)) return;
 
   const wasTracked =
     !!oldState.channelId && !AFK_CHANNEL_IDS.includes(oldState.channelId);
