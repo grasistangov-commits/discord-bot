@@ -8,7 +8,6 @@ import {
   Collection,
   EmbedBuilder,
   Colors,
-  PermissionFlagsBits,
   ActivityType,
   type ChatInputCommandInteraction,
   type Guild,
@@ -25,6 +24,19 @@ const REPORT_CHANNEL_ID = "1500429709534691398";
 const WARN_CHANNEL_ID = "1208691437173215256";
 const OWNER_ID = "972882833079156796";
 const WARN_COLOR = 0x5d00a8;
+
+const COMMAND_ROLES = [
+  "1208691436481028138",
+  "1208691436481028141",
+  "1208691436481028143",
+  "1208691436481028144",
+  "1500425919087513690",
+];
+
+const WHITELIST_ROLES = [
+  "1500425919087513690",
+  "1208691436481028144",
+];
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = path.join(__dirname, "..", "..", "data.json");
@@ -57,6 +69,21 @@ function saveData(data: BotData): void {
   } catch (err) {
     logger.error({ err }, "Failed to save data.json");
   }
+}
+
+function hasAnyRole(interaction: ChatInputCommandInteraction, roleIds: string[]): boolean {
+  const member = interaction.guild?.members.cache.get(interaction.user.id);
+  if (!member) return false;
+  return roleIds.some((id) => member.roles.cache.has(id));
+}
+
+function noPermissionEmbed(): EmbedBuilder {
+  return new EmbedBuilder()
+    .setColor(Colors.Red)
+    .setTitle("❌ Keine Berechtigung")
+    .setDescription("Du hast keine Berechtigung diesen Befehl zu verwenden.")
+    .setFooter({ text: "Auto Activity System" })
+    .setTimestamp();
 }
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -196,10 +223,14 @@ const commands: Command[] = [
   {
     data: new SlashCommandBuilder()
       .setName("test")
-      .setDescription("Prüft ob der Bot korrekt eingerichtet ist")
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild) as SlashCommandBuilder,
+      .setDescription("Prüft ob der Bot korrekt eingerichtet ist") as SlashCommandBuilder,
 
     async execute(interaction) {
+      if (!hasAnyRole(interaction, COMMAND_ROLES)) {
+        await interaction.reply({ embeds: [noPermissionEmbed()], ephemeral: true });
+        return;
+      }
+
       await interaction.deferReply({ ephemeral: true });
 
       const guild = client.guilds.cache.get(GUILD_ID);
@@ -277,7 +308,6 @@ const commands: Command[] = [
     data: new SlashCommandBuilder()
       .setName("whitelist")
       .setDescription("User aus dem Activity Report ausschließen oder einschließen")
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
       .addSubcommand((sub) =>
         sub
           .setName("add")
@@ -299,6 +329,11 @@ const commands: Command[] = [
       ) as SlashCommandBuilder,
 
     async execute(interaction) {
+      if (!hasAnyRole(interaction, WHITELIST_ROLES)) {
+        await interaction.reply({ embeds: [noPermissionEmbed()], ephemeral: true });
+        return;
+      }
+
       const sub = interaction.options.getSubcommand();
       const data = loadData();
 
@@ -349,10 +384,14 @@ const commands: Command[] = [
   {
     data: new SlashCommandBuilder()
       .setName("lookup")
-      .setDescription("Aktuelle Aktivität aller Mitglieder mit der Tracking-Rolle")
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild) as SlashCommandBuilder,
+      .setDescription("Aktuelle Aktivität aller Mitglieder mit der Tracking-Rolle") as SlashCommandBuilder,
 
     async execute(interaction) {
+      if (!hasAnyRole(interaction, COMMAND_ROLES)) {
+        await interaction.reply({ embeds: [noPermissionEmbed()], ephemeral: true });
+        return;
+      }
+
       await interaction.deferReply({ ephemeral: true });
 
       const guild = client.guilds.cache.get(GUILD_ID);
