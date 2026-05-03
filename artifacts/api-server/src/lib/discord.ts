@@ -136,6 +136,7 @@ async function sendWarnEmbed(
   userId: string,
   warnedById: string,
   warnLevel: number,
+  reason = "Inaktivität",
 ): Promise<void> {
   const channel = guild.channels.cache.get(WARN_CHANNEL_ID);
   if (!channel?.isTextBased()) return;
@@ -166,7 +167,7 @@ async function sendWarnEmbed(
       },
       {
         name: "📋 Grund",
-        value: "Inaktivität",
+        value: reason,
         inline: false,
       },
       {
@@ -334,7 +335,7 @@ const commands: Command[] = [
 
       data.warns[OWNER_ID] = 1;
       saveData(data);
-      await sendWarnEmbed(guild, OWNER_ID, interaction.user.id, 1);
+      await sendWarnEmbed(guild, OWNER_ID, interaction.user.id, 1, "Bottest");
 
       await new Promise((resolve) => setTimeout(resolve, 3000));
 
