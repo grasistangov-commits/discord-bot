@@ -559,6 +559,22 @@ for (const command of commands) {
 client.on("clientReady", (readyClient) => {
   readyClient.user.setActivity("Byte-V Discord", { type: ActivityType.Watching });
   logger.info({ tag: readyClient.user.tag }, "Discord bot ready");
+
+  const guild = readyClient.guilds.cache.get(GUILD_ID);
+  if (guild) {
+    const data = loadData();
+    guild.channels.cache.forEach((channel) => {
+      if (!channel.isVoiceBased()) return;
+      if (AFK_CHANNEL_IDS.includes(channel.id)) return;
+      channel.members.forEach((member) => {
+        if (member.user.bot) return;
+        if (!member.roles.cache.has(ROLE_ID)) return;
+        if (data.whitelist.includes(member.id)) return;
+        voiceJoinMap.set(member.id, Date.now());
+        logger.info({ userId: member.id }, "Voice session restored on startup");
+      });
+    });
+  }
 });
 
 client.on("messageCreate", (message) => {
