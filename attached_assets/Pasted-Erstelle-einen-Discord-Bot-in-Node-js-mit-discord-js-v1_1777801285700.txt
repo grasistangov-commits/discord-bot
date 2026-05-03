@@ -1,0 +1,93 @@
+Erstelle einen Discord Bot in Node.js mit discord.js v14.
+
+Der Bot ist ein professionelles Activity-Tracking-System für einen Discord Server.
+
+========================
+SERVER SETTINGS
+========================
+Server ID: 1208691436338548746
+
+Activity Role (nur diese User werden getrackt):
+Role ID: 1208691436422438970
+
+Log Channel (Wo Reports gesendet werden):
+Channel ID: 1500429709534691398
+
+========================
+1. ACTIVITY TRACKING
+========================
+- Speichere jede Nachricht eines Users mit Zeitstempel in data.json
+- Nur User mit der Activity Role werden getrackt
+- Bots ignorieren
+- Daten speichern in JSON (kein Datenbank-System)
+
+========================
+2. WÖCHENTLICHER REPORT (WICHTIG)
+========================
+- Jeden Sonntag um 00:00 Uhr (Serverzeit)
+- Sende Embed in Channel 1500429709534691398
+
+Report Inhalt:
+- Liste aller User mit Activity Role
+- Trenne in:
+  ✔ AKTIV (hat in den letzten 7 Tagen geschrieben)
+  ❌ INAKTIV (keine Aktivität in 7 Tagen)
+
+Embed Format:
+Title: "Weekly Activity Report"
+Fields:
+- Active Users
+- Inactive Users
+Footer: "Auto Activity System"
+
+========================
+3. WHITELIST SYSTEM
+========================
+Command: /whitelist add @user
+Command: /whitelist remove @user
+
+- Whitelisted Users werden NICHT im Activity Report angezeigt
+- Speicherung in data.json
+
+========================
+4. TEST COMMAND
+========================
+Command: /test
+- Bot prüft:
+  - ist er online?
+  - funktioniert Activity Tracking?
+  - sind Channels und Rollen korrekt?
+Antwort als Embed:
+"Bot ist korrekt eingerichtet" oder Fehlerbeschreibung
+
+========================
+5. LOOKUP COMMAND
+========================
+Command: /lookup
+
+- Zeigt Embed mit:
+  - Aktive User (letzte 7 Tage)
+  - Inaktive User
+  - Letzte Aktivität jedes Users
+  - Warnstatus (nur Info basierend auf Aktivität)
+
+Nur User mit Activity Role dürfen den Command nutzen.
+
+========================
+6. TECHNIK
+========================
+- Alles in einer index.js Datei
+- discord.js v14
+- Intents: Guilds, GuildMessages, MessageContent, GuildMembers
+- Express Server auf Port 3000:
+  "/" → "Bot läuft"
+- Keine Slash Commands außer /test, /whitelist, /lookup
+- Keine externe Datenbank, nur JSON Speicherung
+
+========================
+7. WICHTIG
+========================
+- Code muss sofort auf Replit laufen
+- Stabil und fehlerfrei
+- Saubere Struktur
+- Gute Performance für mittelgroße Server

@@ -6,15 +6,60 @@ import {
   Routes,
   SlashCommandBuilder,
   Collection,
+  EmbedBuilder,
+  Colors,
   PermissionFlagsBits,
   type ChatInputCommandInteraction,
 } from "discord.js";
 import cron from "node-cron";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import { logger } from "./logger";
 
 const GUILD_ID = "1208691436338548746";
 const ROLE_ID = "1208691436422438970";
-const CHANNEL_ID = "1500429709534691398";
+const REPORT_CHANNEL_ID = "1500429709534691398";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_PATH = path.join(__dirname, "..", "..", "data.json");
+
+interface BotData {
+  activity: Record<string, number>;
+  whitelist: string[];
+}
+
+function loadData(): BotData {
+  try {
+    if (fs.existsSync(DATA_PATH)) {
+      return JSON.parse(fs.readFileSync(DATA_PATH, "utf-8")) as BotData;
+    }
+  } catch (err) {
+    logger.error({ err }, "Failed to load data.json");
+  }
+  return { activity: {}, whitelist: [] };
+}
+
+function saveData(data: BotData): void {
+  try {
+    fs.writeFileSync(DATA_PATH, JSON.stringify(data, null, 2), "utf-8");
+  } catch (err) {
+    logger.error({ err }, "Failed to save data.json");
+  }
+}
+
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+function daysSince(ts: number): number {
+  return Math.floor((Date.now() - ts) / MS_PER_DAY);
+}
+
+function warnStatus(days: number): string {
+  if (days < 7) return "✅ Aktiv";
+  if (days < 14) return "⚠️ Inaktiv (>7 Tage)";
+  if (days < 21) return "🔶 Inaktiv (>14 Tage)";
+  return "🔴 Inaktiv (>21 Tage)";
+}
 
 const client = new Client({
   intents: [
@@ -26,9 +71,6 @@ const client = new Client({
   partials: [Partials.Message, Partials.Channel],
 });
 
-const activeUserIds = new Set<string>();
-const whitelistedUserIds = new Set<string>();
-
 interface Command {
   data: SlashCommandBuilder;
   execute: (interaction: ChatInputCommandInteraction) => Promise<void>;
@@ -38,38 +80,66 @@ const commands: Command[] = [
   {
     data: new SlashCommandBuilder()
       .setName("test")
-      .setDescription("Prüft ob alles korrekt eingestellt ist")
+      .setDescription("Prüft ob der Bot korrekt eingerichtet ist")
       .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild) as SlashCommandBuilder,
+
     async execute(interaction) {
       await interaction.deferReply({ ephemeral: true });
 
       const guild = client.guilds.cache.get(GUILD_ID);
-      const guildOk = !!guild;
-
       const role = guild?.roles.cache.get(ROLE_ID);
-      const roleOk = !!role;
+      const channel = guild?.channels.cache.get(REPORT_CHANNEL_ID);
+      const data = loadData();
 
-      const channel = guild?.channels.cache.get(CHANNEL_ID);
-      const channelOk = !!channel && channel.isTextBased();
+      const ok = (v: boolean) => (v ? "✅" : "❌");
 
-      const lines = [
-        "🔧 **Konfigurationstest**\n",
-        `${guildOk ? "✅" : "❌"} Server gefunden: ${guildOk ? guild!.name : `ID \`${GUILD_ID}\``}`,
-        `${roleOk ? "✅" : "❌"} Rolle gefunden: ${roleOk ? `@${role!.name}` : `ID \`${ROLE_ID}\``}`,
-        `${channelOk ? "✅" : "❌"} Kanal gefunden: ${channelOk ? `<#${CHANNEL_ID}>` : `ID \`${CHANNEL_ID}\``}`,
-        "",
-        `📋 Mitglieder mit Rolle: **${role?.members.size ?? 0}**`,
-        `👤 Aktiv diese Woche: **${activeUserIds.size}**`,
-        `🚫 Whitelisted: **${whitelistedUserIds.size}**`,
-      ];
+      const embed = new EmbedBuilder()
+        .setTitle("🔧 Bot Konfigurationstest")
+        .setColor(guild && role && channel ? Colors.Green : Colors.Red)
+        .addFields(
+          {
+            name: "Status",
+            value: guild && role && channel
+              ? "✅ Bot ist korrekt eingerichtet"
+              : "❌ Konfigurationsfehler gefunden",
+          },
+          {
+            name: "Server",
+            value: `${ok(!!guild)} ${guild?.name ?? `ID \`${GUILD_ID}\``}`,
+            inline: true,
+          },
+          {
+            name: "Activity Rolle",
+            value: `${ok(!!role)} ${role ? `@${role.name}` : `ID \`${ROLE_ID}\``}`,
+            inline: true,
+          },
+          {
+            name: "Report Channel",
+            value: `${ok(!!channel)} ${channel ? `<#${REPORT_CHANNEL_ID}>` : `ID \`${REPORT_CHANNEL_ID}\``}`,
+            inline: true,
+          },
+          {
+            name: "Activity Tracking",
+            value: `${ok(true)} Aktiv – ${Object.keys(data.activity).length} User gespeichert`,
+            inline: true,
+          },
+          {
+            name: "Whitelist",
+            value: `${ok(true)} ${data.whitelist.length} User whitelisted`,
+            inline: true,
+          },
+        )
+        .setFooter({ text: "Auto Activity System" })
+        .setTimestamp();
 
-      await interaction.editReply(lines.join("\n"));
+      await interaction.editReply({ embeds: [embed] });
     },
   },
+
   {
     data: new SlashCommandBuilder()
       .setName("whitelist")
-      .setDescription("User aus dem Aktivitäts-Check entfernen oder hinzufügen")
+      .setDescription("User aus dem Activity Report ausschließen oder einschließen")
       .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
       .addSubcommand((sub) =>
         sub
@@ -90,48 +160,61 @@ const commands: Command[] = [
       .addSubcommand((sub) =>
         sub.setName("list").setDescription("Alle whitelisteten User anzeigen"),
       ) as SlashCommandBuilder,
+
     async execute(interaction) {
       const sub = interaction.options.getSubcommand();
+      const data = loadData();
 
       if (sub === "list") {
-        if (whitelistedUserIds.size === 0) {
-          await interaction.reply({
-            content: "🚫 Whitelist ist leer.",
-            ephemeral: true,
-          });
-          return;
-        }
-        const entries = [...whitelistedUserIds].map((id) => `<@${id}>`).join(", ");
-        await interaction.reply({
-          content: `🚫 **Whitelistete User:** ${entries}`,
-          ephemeral: true,
-        });
+        const embed = new EmbedBuilder()
+          .setTitle("🚫 Whitelist")
+          .setColor(Colors.Blurple)
+          .setDescription(
+            data.whitelist.length > 0
+              ? data.whitelist.map((id) => `• <@${id}>`).join("\n")
+              : "Whitelist ist leer.",
+          )
+          .setFooter({ text: "Auto Activity System" })
+          .setTimestamp();
+
+        await interaction.reply({ embeds: [embed], ephemeral: true });
         return;
       }
 
       const user = interaction.options.getUser("user", true);
 
       if (sub === "add") {
-        whitelistedUserIds.add(user.id);
-        activeUserIds.delete(user.id);
-        await interaction.reply({
-          content: `✅ <@${user.id}> wurde zur Whitelist hinzugefügt und wird nicht mehr getrackt.`,
-          ephemeral: true,
-        });
+        if (!data.whitelist.includes(user.id)) {
+          data.whitelist.push(user.id);
+          saveData(data);
+        }
+        const embed = new EmbedBuilder()
+          .setTitle("✅ Whitelist aktualisiert")
+          .setColor(Colors.Green)
+          .setDescription(`<@${user.id}> wurde zur Whitelist hinzugefügt und wird nicht mehr getrackt.`)
+          .setFooter({ text: "Auto Activity System" })
+          .setTimestamp();
+        await interaction.reply({ embeds: [embed], ephemeral: true });
       } else {
-        whitelistedUserIds.delete(user.id);
-        await interaction.reply({
-          content: `✅ <@${user.id}> wurde von der Whitelist entfernt und wird wieder getrackt.`,
-          ephemeral: true,
-        });
+        data.whitelist = data.whitelist.filter((id) => id !== user.id);
+        saveData(data);
+        const embed = new EmbedBuilder()
+          .setTitle("✅ Whitelist aktualisiert")
+          .setColor(Colors.Green)
+          .setDescription(`<@${user.id}> wurde von der Whitelist entfernt und wird wieder getrackt.`)
+          .setFooter({ text: "Auto Activity System" })
+          .setTimestamp();
+        await interaction.reply({ embeds: [embed], ephemeral: true });
       }
     },
   },
+
   {
     data: new SlashCommandBuilder()
       .setName("lookup")
-      .setDescription("Aktuelle Aktivität aller Mitglieder mit der Tracking-Rolle anzeigen")
+      .setDescription("Aktuelle Aktivität aller Mitglieder mit der Tracking-Rolle")
       .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild) as SlashCommandBuilder,
+
     async execute(interaction) {
       await interaction.deferReply({ ephemeral: true });
 
@@ -143,46 +226,55 @@ const commands: Command[] = [
 
       await guild.members.fetch();
 
-      const roleMembers = guild.roles.cache.get(ROLE_ID)?.members;
-      if (!roleMembers) {
-        await interaction.editReply("❌ Rolle nicht gefunden.");
+      const role = guild.roles.cache.get(ROLE_ID);
+      if (!role) {
+        await interaction.editReply("❌ Activity-Rolle nicht gefunden.");
         return;
       }
 
-      const active: string[] = [];
-      const inactive: string[] = [];
-      const whitelisted: string[] = [];
+      const data = loadData();
+      const now = Date.now();
+      const sevenDays = 7 * MS_PER_DAY;
 
-      for (const [id, member] of roleMembers) {
-        if (whitelistedUserIds.has(id)) {
-          whitelisted.push(member.displayName);
-        } else if (activeUserIds.has(id)) {
-          active.push(member.displayName);
+      const activeLines: string[] = [];
+      const inactiveLines: string[] = [];
+
+      for (const [id, member] of role.members) {
+        if (data.whitelist.includes(id)) continue;
+
+        const lastTs = data.activity[id];
+        const lastActive = lastTs
+          ? `<t:${Math.floor(lastTs / 1000)}:R>`
+          : "Nie";
+        const days = lastTs ? daysSince(lastTs) : 999;
+        const status = warnStatus(days);
+
+        const line = `• ${member.displayName} — zuletzt: ${lastActive} ${status}`;
+
+        if (lastTs && now - lastTs < sevenDays) {
+          activeLines.push(line);
         } else {
-          inactive.push(member.displayName);
+          inactiveLines.push(line);
         }
       }
 
-      const lines: string[] = ["📊 **Aktivitäts-Übersicht (aktuelle Woche)**\n"];
+      const embed = new EmbedBuilder()
+        .setTitle("📊 Activity Lookup")
+        .setColor(Colors.Blurple)
+        .addFields(
+          {
+            name: `✅ Aktiv (${activeLines.length})`,
+            value: activeLines.length > 0 ? activeLines.join("\n") : "—",
+          },
+          {
+            name: `❌ Inaktiv (${inactiveLines.length})`,
+            value: inactiveLines.length > 0 ? inactiveLines.join("\n") : "—",
+          },
+        )
+        .setFooter({ text: "Auto Activity System" })
+        .setTimestamp();
 
-      lines.push(
-        active.length > 0
-          ? `✅ **Aktiv (${active.length}):**\n${active.map((n) => `• ${n}`).join("\n")}`
-          : "✅ **Aktiv:** —",
-      );
-      lines.push("");
-      lines.push(
-        inactive.length > 0
-          ? `❌ **Inaktiv (${inactive.length}):**\n${inactive.map((n) => `• ${n}`).join("\n")}`
-          : "❌ **Inaktiv:** —",
-      );
-
-      if (whitelisted.length > 0) {
-        lines.push("");
-        lines.push(`🚫 **Whitelisted (${whitelisted.length}):**\n${whitelisted.map((n) => `• ${n}`).join("\n")}`);
-      }
-
-      await interaction.editReply(lines.join("\n"));
+      await interaction.editReply({ embeds: [embed] });
     },
   },
 ];
@@ -203,11 +295,14 @@ client.on("messageCreate", (message) => {
   const member = message.member;
   if (!member) return;
 
-  if (whitelistedUserIds.has(message.author.id)) return;
+  if (!member.roles.cache.has(ROLE_ID)) return;
 
-  if (member.roles.cache.has(ROLE_ID)) {
-    activeUserIds.add(message.author.id);
-  }
+  const data = loadData();
+
+  if (data.whitelist.includes(message.author.id)) return;
+
+  data.activity[message.author.id] = Date.now();
+  saveData(data);
 });
 
 client.on("interactionCreate", async (interaction) => {
@@ -220,11 +315,18 @@ client.on("interactionCreate", async (interaction) => {
     await command.execute(interaction);
   } catch (err) {
     logger.error({ err, command: interaction.commandName }, "Command error");
-    const msg = { content: "❌ Ein Fehler ist aufgetreten.", ephemeral: true };
+    const payload = {
+      embeds: [
+        new EmbedBuilder()
+          .setColor(Colors.Red)
+          .setDescription("❌ Ein Fehler ist aufgetreten."),
+      ],
+      ephemeral: true,
+    };
     if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(msg);
+      await interaction.followUp(payload);
     } else {
-      await interaction.reply(msg);
+      await interaction.reply(payload);
     }
   }
 });
@@ -236,7 +338,7 @@ async function postWeeklyReport() {
     return;
   }
 
-  const channel = guild.channels.cache.get(CHANNEL_ID);
+  const channel = guild.channels.cache.get(REPORT_CHANNEL_ID);
   if (!channel || !channel.isTextBased()) {
     logger.error("Report channel not found or not text-based");
     return;
@@ -244,42 +346,48 @@ async function postWeeklyReport() {
 
   await guild.members.fetch();
 
-  const roleMembers = guild.roles.cache.get(ROLE_ID)?.members;
-  if (!roleMembers) {
-    logger.error("Role not found");
+  const role = guild.roles.cache.get(ROLE_ID);
+  if (!role) {
+    logger.error("Activity role not found");
     return;
   }
+
+  const data = loadData();
+  const now = Date.now();
+  const sevenDays = 7 * MS_PER_DAY;
 
   const active: string[] = [];
   const inactive: string[] = [];
 
-  for (const [id, member] of roleMembers) {
-    if (whitelistedUserIds.has(id)) continue;
-    if (activeUserIds.has(id)) {
+  for (const [id, member] of role.members) {
+    if (data.whitelist.includes(id)) continue;
+
+    const lastTs = data.activity[id];
+    if (lastTs && now - lastTs < sevenDays) {
       active.push(member.displayName);
     } else {
       inactive.push(member.displayName);
     }
   }
 
-  const lines: string[] = ["📊 **Wöchentlicher Aktivitätsbericht**\n"];
+  const embed = new EmbedBuilder()
+    .setTitle("📊 Weekly Activity Report")
+    .setColor(Colors.Blurple)
+    .addFields(
+      {
+        name: `✅ Aktiv (${active.length})`,
+        value: active.length > 0 ? active.map((n) => `• ${n}`).join("\n") : "—",
+      },
+      {
+        name: `❌ Inaktiv (${inactive.length})`,
+        value: inactive.length > 0 ? inactive.map((n) => `• ${n}`).join("\n") : "—",
+      },
+    )
+    .setFooter({ text: "Auto Activity System" })
+    .setTimestamp();
 
-  lines.push(
-    active.length > 0
-      ? `✅ **Aktiv:**\n${active.map((n) => `• ${n}`).join("\n")}`
-      : "✅ **Aktiv:** —",
-  );
-  lines.push("");
-  lines.push(
-    inactive.length > 0
-      ? `❌ **Inaktiv:**\n${inactive.map((n) => `• ${n}`).join("\n")}`
-      : "❌ **Inaktiv:** —",
-  );
-
-  await channel.send(lines.join("\n"));
+  await channel.send({ embeds: [embed] });
   logger.info({ active: active.length, inactive: inactive.length }, "Weekly report posted");
-
-  activeUserIds.clear();
 }
 
 export async function startBot() {
