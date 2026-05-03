@@ -2,81 +2,101 @@ import {
   Client,
   GatewayIntentBits,
   Partials,
-  Collection,
   REST,
   Routes,
-  SlashCommandBuilder,
-  type ChatInputCommandInteraction,
 } from "discord.js";
+import cron from "node-cron";
 import { logger } from "./logger";
 
-interface Command {
-  data: SlashCommandBuilder;
-  execute: (interaction: ChatInputCommandInteraction) => Promise<void>;
-}
-
-const commands: Command[] = [
-  {
-    data: new SlashCommandBuilder()
-      .setName("ping")
-      .setDescription("Replies with Pong!"),
-    async execute(interaction) {
-      await interaction.reply("Pong!");
-    },
-  },
-  {
-    data: new SlashCommandBuilder()
-      .setName("hello")
-      .setDescription("Says hello to you"),
-    async execute(interaction) {
-      await interaction.reply(`Hello, ${interaction.user.displayName}!`);
-    },
-  },
-];
+const GUILD_ID = "1208691436338548746";
+const ROLE_ID = "1208691436422438970";
+const CHANNEL_ID = "1500429709534691398";
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildMembers,
     GatewayIntentBits.MessageContent,
   ],
   partials: [Partials.Message, Partials.Channel],
 });
 
-const commandCollection = new Collection<string, Command>();
-for (const command of commands) {
-  commandCollection.set(command.data.name, command);
-}
+const activeUserIds = new Set<string>();
 
-client.once("ready", (readyClient) => {
+client.on("clientReady", (readyClient) => {
   logger.info({ tag: readyClient.user.tag }, "Discord bot ready");
 });
 
-client.on("interactionCreate", async (interaction) => {
-  if (!interaction.isChatInputCommand()) return;
+client.on("messageCreate", (message) => {
+  if (message.guildId !== GUILD_ID) return;
+  if (message.author.bot) return;
 
-  const command = commandCollection.get(interaction.commandName);
-  if (!command) return;
+  const member = message.member;
+  if (!member) return;
 
-  try {
-    await command.execute(interaction);
-  } catch (err) {
-    logger.error({ err, command: interaction.commandName }, "Command error");
-    const msg = { content: "Something went wrong.", ephemeral: true };
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(msg);
-    } else {
-      await interaction.reply(msg);
-    }
+  if (member.roles.cache.has(ROLE_ID)) {
+    activeUserIds.add(message.author.id);
   }
 });
 
-export async function registerCommands(token: string, clientId: string) {
-  const rest = new REST().setToken(token);
-  await rest.put(Routes.applicationCommands(clientId), {
-    body: commands.map((c) => c.data.toJSON()),
-  });
-  logger.info("Slash commands registered globally");
+async function postWeeklyReport() {
+  const guild = client.guilds.cache.get(GUILD_ID);
+  if (!guild) {
+    logger.error("Guild not found for weekly report");
+    return;
+  }
+
+  const channel = guild.channels.cache.get(CHANNEL_ID);
+  if (!channel || !channel.isTextBased()) {
+    logger.error("Report channel not found or not text-based");
+    return;
+  }
+
+  await guild.members.fetch();
+
+  const roleMembers = guild.roles.cache.get(ROLE_ID)?.members;
+  if (!roleMembers) {
+    logger.error("Role not found");
+    return;
+  }
+
+  const active: string[] = [];
+  const inactive: string[] = [];
+
+  for (const [id, member] of roleMembers) {
+    if (activeUserIds.has(id)) {
+      active.push(member.displayName);
+    } else {
+      inactive.push(member.displayName);
+    }
+  }
+
+  const lines: string[] = ["📊 **Wöchentlicher Aktivitätsbericht**\n"];
+
+  if (active.length > 0) {
+    lines.push("✅ **Aktiv:**");
+    for (const name of active) lines.push(`• ${name}`);
+  } else {
+    lines.push("✅ **Aktiv:** —");
+  }
+
+  lines.push("");
+
+  if (inactive.length > 0) {
+    lines.push("❌ **Inaktiv:**");
+    for (const name of inactive) lines.push(`• ${name}`);
+  } else {
+    lines.push("❌ **Inaktiv:** —");
+  }
+
+  await channel.send(lines.join("\n"));
+  logger.info(
+    { active: active.length, inactive: inactive.length },
+    "Weekly report posted",
+  );
+
+  activeUserIds.clear();
 }
 
 export async function startBot() {
@@ -88,7 +108,15 @@ export async function startBot() {
     return;
   }
 
-  await registerCommands(token, clientId);
+  const rest = new REST().setToken(token);
+  await rest.put(Routes.applicationGuildCommands(clientId, GUILD_ID), {
+    body: [],
+  });
+  await rest.put(Routes.applicationCommands(clientId), { body: [] });
+
+  cron.schedule("0 0 * * 0", postWeeklyReport, { timezone: "Europe/Berlin" });
+  logger.info("Weekly report cron scheduled (Sunday 00:00 Europe/Berlin)");
+
   await client.login(token);
 }
 
