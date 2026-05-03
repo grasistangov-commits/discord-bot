@@ -116,7 +116,7 @@ async function sendWarnEmbed(
         inline: false,
       },
     )
-    .setFooter({ text: "Powered by AlphaCloud" })
+    .setFooter({ text: "@1208691436481028138" })
     .setTimestamp();
 
   await channel.send({ embeds: [embed] });
@@ -171,7 +171,7 @@ async function sendUnwarnEmbed(
         inline: false,
       },
     )
-    .setFooter({ text: "Powered by AlphaCloud" })
+    .setFooter({ text: "@1208691436481028138" })
     .setTimestamp();
 
   await channel.send({ embeds: [embed] });
