@@ -506,11 +506,16 @@ const commands: Command[] = [
       const data = loadData();
       const userId = interaction.user.id;
       const activity = data.activity[userId];
-      const active = isActive(activity);
       const warnLevel = data.warns[userId] ?? 0;
 
       const msgs = activity?.messages ?? 0;
-      const mins = Math.floor(activity?.voiceMinutes ?? 0);
+      const storedMins = activity?.voiceMinutes ?? 0;
+      const activeSessionJoin = voiceJoinMap.get(userId);
+      const activeSessionMins = activeSessionJoin
+        ? (Date.now() - activeSessionJoin) / (1000 * 60)
+        : 0;
+      const mins = Math.floor(storedMins + activeSessionMins);
+      const active = msgs >= REQUIRED_MESSAGES || mins >= REQUIRED_VOICE_MINUTES;
 
       const embed = new EmbedBuilder()
         .setTitle("📊 Deine Aktivität")
