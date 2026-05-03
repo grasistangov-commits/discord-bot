@@ -554,6 +554,14 @@ async function postWeeklyReport() {
       }
     } else {
       inactive.push(member.displayName);
+
+      const currentWarn = data.warns[id] ?? 0;
+      if (currentWarn < 3) {
+        const newWarn = currentWarn + 1;
+        data.warns[id] = newWarn;
+        saveData(data);
+        await sendWarnEmbed(guild, id, botId, newWarn);
+      }
     }
   }
 
@@ -593,8 +601,8 @@ export async function startBot() {
   });
   logger.info("Slash commands registered");
 
-  cron.schedule("0 0 * * 0", postWeeklyReport, { timezone: "Europe/Berlin" });
-  logger.info("Weekly report cron scheduled (Sunday 00:00 Europe/Berlin)");
+  cron.schedule("0 0 * * 1", postWeeklyReport, { timezone: "Europe/Berlin" });
+  logger.info("Weekly report cron scheduled (Monday 00:00 Europe/Berlin)");
 
   await client.login(token);
 }
