@@ -11,6 +11,7 @@ import {
   PermissionFlagsBits,
   ActivityType,
   type ChatInputCommandInteraction,
+  type Guild,
 } from "discord.js";
 import cron from "node-cron";
 import fs from "fs";
@@ -21,6 +22,9 @@ import { logger } from "./logger";
 const GUILD_ID = "1208691436338548746";
 const ROLE_ID = "1208691436422438970";
 const REPORT_CHANNEL_ID = "1500429709534691398";
+const WARN_CHANNEL_ID = "1208691437173215256";
+const OWNER_ID = "972882833079156796";
+const WARN_COLOR = 0x5d00a8;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = path.join(__dirname, "..", "..", "data.json");
@@ -28,17 +32,23 @@ const DATA_PATH = path.join(__dirname, "..", "..", "data.json");
 interface BotData {
   activity: Record<string, number>;
   whitelist: string[];
+  warns: Record<string, number>;
 }
 
 function loadData(): BotData {
   try {
     if (fs.existsSync(DATA_PATH)) {
-      return JSON.parse(fs.readFileSync(DATA_PATH, "utf-8")) as BotData;
+      const parsed = JSON.parse(fs.readFileSync(DATA_PATH, "utf-8")) as Partial<BotData>;
+      return {
+        activity: parsed.activity ?? {},
+        whitelist: parsed.whitelist ?? [],
+        warns: parsed.warns ?? {},
+      };
     }
   } catch (err) {
     logger.error({ err }, "Failed to load data.json");
   }
-  return { activity: {}, whitelist: [] };
+  return { activity: {}, whitelist: [], warns: {} };
 }
 
 function saveData(data: BotData): void {
@@ -60,6 +70,111 @@ function warnStatus(days: number): string {
   if (days < 14) return "⚠️ Inaktiv (>7 Tage)";
   if (days < 21) return "🔶 Inaktiv (>14 Tage)";
   return "🔴 Inaktiv (>21 Tage)";
+}
+
+async function sendWarnEmbed(
+  guild: Guild,
+  userId: string,
+  warnedById: string,
+  warnLevel: number,
+): Promise<void> {
+  const channel = guild.channels.cache.get(WARN_CHANNEL_ID);
+  if (!channel?.isTextBased()) return;
+
+  const member = guild.members.cache.get(userId);
+  const warnedBy = guild.members.cache.get(warnedById);
+
+  const embed = new EmbedBuilder()
+    .setTitle("Team Warn")
+    .setColor(WARN_COLOR)
+    .addFields(
+      {
+        name: "👤 User",
+        value: member ? `<@${userId}> (${member.user.username})` : `<@${userId}>`,
+        inline: false,
+      },
+      {
+        name: "🔨 Verwarnt von",
+        value: warnedBy
+          ? `<@${warnedById}> (${warnedBy.user.username})`
+          : `<@${warnedById}>`,
+        inline: false,
+      },
+      {
+        name: "🔴 Warnstufe",
+        value: `${warnLevel}/3`,
+        inline: false,
+      },
+      {
+        name: "📋 Grund",
+        value: "Inaktivität",
+        inline: false,
+      },
+      {
+        name: "📅 Datum",
+        value: `<t:${Math.floor(Date.now() / 1000)}:F>`,
+        inline: false,
+      },
+    )
+    .setFooter({ text: "Powered by AlphaCloud" })
+    .setTimestamp();
+
+  await channel.send({ embeds: [embed] });
+}
+
+async function sendUnwarnEmbed(
+  guild: Guild,
+  userId: string,
+  removedById: string,
+  oldLevel: number,
+): Promise<void> {
+  const channel = guild.channels.cache.get(WARN_CHANNEL_ID);
+  if (!channel?.isTextBased()) return;
+
+  const member = guild.members.cache.get(userId);
+  const removedBy = guild.members.cache.get(removedById);
+
+  const embed = new EmbedBuilder()
+    .setTitle("Warnung entfernt")
+    .setColor(WARN_COLOR)
+    .addFields(
+      {
+        name: "👤 User",
+        value: member ? `<@${userId}> (${member.user.username})` : `<@${userId}>`,
+        inline: false,
+      },
+      {
+        name: "✅ Entfernt von",
+        value: removedBy
+          ? `<@${removedById}> (${removedBy.user.username})`
+          : `<@${removedById}>`,
+        inline: false,
+      },
+      {
+        name: "⚠️ Alte Warnstufe",
+        value: `${oldLevel}/3`,
+        inline: false,
+      },
+      {
+        name: "🟢 Neue Warnstufe",
+        value: "0/3",
+        inline: false,
+      },
+      {
+        name: "📋 Grund",
+        value: "Kein Grund angegeben",
+        inline: false,
+      },
+      {
+        name: "📅 Datum",
+        value: `<t:${Math.floor(Date.now() / 1000)}:F>`,
+        inline: false,
+      },
+    )
+    .setFooter({ text: "Powered by AlphaCloud" })
+    .setTimestamp();
+
+  await channel.send({ embeds: [embed] });
 }
 
 const client = new Client({
@@ -89,18 +204,20 @@ const commands: Command[] = [
 
       const guild = client.guilds.cache.get(GUILD_ID);
       const role = guild?.roles.cache.get(ROLE_ID);
-      const channel = guild?.channels.cache.get(REPORT_CHANNEL_ID);
+      const reportChannel = guild?.channels.cache.get(REPORT_CHANNEL_ID);
+      const warnChannel = guild?.channels.cache.get(WARN_CHANNEL_ID);
       const data = loadData();
 
       const ok = (v: boolean) => (v ? "✅" : "❌");
+      const allOk = !!(guild && role && reportChannel && warnChannel);
 
-      const embed = new EmbedBuilder()
+      const statusEmbed = new EmbedBuilder()
         .setTitle("🔧 Bot Konfigurationstest")
-        .setColor(guild && role && channel ? Colors.Green : Colors.Red)
+        .setColor(allOk ? Colors.Green : Colors.Red)
         .addFields(
           {
             name: "Status",
-            value: guild && role && channel
+            value: allOk
               ? "✅ Bot ist korrekt eingerichtet"
               : "❌ Konfigurationsfehler gefunden",
           },
@@ -116,24 +233,43 @@ const commands: Command[] = [
           },
           {
             name: "Report Channel",
-            value: `${ok(!!channel)} ${channel ? `<#${REPORT_CHANNEL_ID}>` : `ID \`${REPORT_CHANNEL_ID}\``}`,
+            value: `${ok(!!reportChannel)} ${reportChannel ? `<#${REPORT_CHANNEL_ID}>` : `ID \`${REPORT_CHANNEL_ID}\``}`,
+            inline: true,
+          },
+          {
+            name: "Warn Channel",
+            value: `${ok(!!warnChannel)} ${warnChannel ? `<#${WARN_CHANNEL_ID}>` : `ID \`${WARN_CHANNEL_ID}\``}`,
             inline: true,
           },
           {
             name: "Activity Tracking",
-            value: `${ok(true)} Aktiv – ${Object.keys(data.activity).length} User gespeichert`,
+            value: `✅ Aktiv – ${Object.keys(data.activity).length} User gespeichert`,
             inline: true,
           },
           {
             name: "Whitelist",
-            value: `${ok(true)} ${data.whitelist.length} User whitelisted`,
+            value: `✅ ${data.whitelist.length} User whitelisted`,
             inline: true,
           },
         )
         .setFooter({ text: "Auto Activity System" })
         .setTimestamp();
 
-      await interaction.editReply({ embeds: [embed] });
+      await interaction.editReply({ embeds: [statusEmbed] });
+
+      if (!guild) return;
+
+      await guild.members.fetch();
+
+      data.warns[OWNER_ID] = 1;
+      saveData(data);
+      await sendWarnEmbed(guild, OWNER_ID, interaction.user.id, 1);
+
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+
+      data.warns[OWNER_ID] = 0;
+      saveData(data);
+      await sendUnwarnEmbed(guild, OWNER_ID, interaction.user.id, 1);
     },
   },
 
@@ -169,7 +305,7 @@ const commands: Command[] = [
       if (sub === "list") {
         const embed = new EmbedBuilder()
           .setTitle("🚫 Whitelist")
-          .setColor(Colors.Blurple)
+          .setColor(WARN_COLOR)
           .setDescription(
             data.whitelist.length > 0
               ? data.whitelist.map((id) => `• <@${id}>`).join("\n")
@@ -191,7 +327,7 @@ const commands: Command[] = [
         }
         const embed = new EmbedBuilder()
           .setTitle("✅ Whitelist aktualisiert")
-          .setColor(Colors.Green)
+          .setColor(WARN_COLOR)
           .setDescription(`<@${user.id}> wurde zur Whitelist hinzugefügt und wird nicht mehr getrackt.`)
           .setFooter({ text: "Auto Activity System" })
           .setTimestamp();
@@ -201,7 +337,7 @@ const commands: Command[] = [
         saveData(data);
         const embed = new EmbedBuilder()
           .setTitle("✅ Whitelist aktualisiert")
-          .setColor(Colors.Green)
+          .setColor(WARN_COLOR)
           .setDescription(`<@${user.id}> wurde von der Whitelist entfernt und wird wieder getrackt.`)
           .setFooter({ text: "Auto Activity System" })
           .setTimestamp();
@@ -244,13 +380,13 @@ const commands: Command[] = [
         if (data.whitelist.includes(id)) continue;
 
         const lastTs = data.activity[id];
-        const lastActive = lastTs
-          ? `<t:${Math.floor(lastTs / 1000)}:R>`
-          : "Nie";
+        const lastActive = lastTs ? `<t:${Math.floor(lastTs / 1000)}:R>` : "Nie";
         const days = lastTs ? daysSince(lastTs) : 999;
         const status = warnStatus(days);
+        const warnLevel = data.warns[id] ?? 0;
+        const warnStr = warnLevel > 0 ? ` 🔴 Warnstufe ${warnLevel}/3` : "";
 
-        const line = `• ${member.displayName} — zuletzt: ${lastActive} ${status}`;
+        const line = `• **${member.displayName}** — zuletzt: ${lastActive} ${status}${warnStr}`;
 
         if (lastTs && now - lastTs < sevenDays) {
           activeLines.push(line);
@@ -261,7 +397,7 @@ const commands: Command[] = [
 
       const embed = new EmbedBuilder()
         .setTitle("📊 Activity Lookup")
-        .setColor(Colors.Blurple)
+        .setColor(WARN_COLOR)
         .addFields(
           {
             name: `✅ Aktiv (${activeLines.length})`,
@@ -340,8 +476,8 @@ async function postWeeklyReport() {
     return;
   }
 
-  const channel = guild.channels.cache.get(REPORT_CHANNEL_ID);
-  if (!channel || !channel.isTextBased()) {
+  const reportChannel = guild.channels.cache.get(REPORT_CHANNEL_ID);
+  if (!reportChannel?.isTextBased()) {
     logger.error("Report channel not found or not text-based");
     return;
   }
@@ -360,13 +496,23 @@ async function postWeeklyReport() {
 
   const active: string[] = [];
   const inactive: string[] = [];
+  const botId = client.user!.id;
 
   for (const [id, member] of role.members) {
     if (data.whitelist.includes(id)) continue;
 
     const lastTs = data.activity[id];
-    if (lastTs && now - lastTs < sevenDays) {
+    const isActive = !!(lastTs && now - lastTs < sevenDays);
+
+    if (isActive) {
       active.push(member.displayName);
+
+      const currentWarn = data.warns[id] ?? 0;
+      if (currentWarn > 0) {
+        data.warns[id] = 0;
+        saveData(data);
+        await sendUnwarnEmbed(guild, id, botId, currentWarn);
+      }
     } else {
       inactive.push(member.displayName);
     }
@@ -374,7 +520,7 @@ async function postWeeklyReport() {
 
   const embed = new EmbedBuilder()
     .setTitle("📊 Weekly Activity Report")
-    .setColor(Colors.Blurple)
+    .setColor(WARN_COLOR)
     .addFields(
       {
         name: `✅ Aktiv (${active.length})`,
@@ -388,7 +534,7 @@ async function postWeeklyReport() {
     .setFooter({ text: "Auto Activity System" })
     .setTimestamp();
 
-  await channel.send({ embeds: [embed] });
+  await reportChannel.send({ embeds: [embed] });
   logger.info({ active: active.length, inactive: inactive.length }, "Weekly report posted");
 }
 
