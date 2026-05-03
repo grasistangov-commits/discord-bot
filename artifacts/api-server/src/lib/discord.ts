@@ -507,6 +507,7 @@ const commands: Command[] = [
       const userId = interaction.user.id;
       const activity = data.activity[userId];
       const warnLevel = data.warns[userId] ?? 0;
+      const isWhitelisted = data.whitelist.includes(userId);
 
       const msgs = activity?.messages ?? 0;
       const storedMins = activity?.voiceMinutes ?? 0;
@@ -534,7 +535,7 @@ const commands: Command[] = [
           },
           {
             name: "📋 Status",
-            value: active ? "✅ Aktiv" : "❌ Inaktiv",
+            value: isWhitelisted ? "⭐ WHITELISTED" : (active ? "✅ Aktiv" : "❌ Inaktiv"),
             inline: true,
           },
           {
@@ -586,7 +587,6 @@ client.on("messageCreate", (message) => {
   if (!member.roles.cache.has(ROLE_ID)) return;
 
   const data = loadData();
-  if (data.whitelist.includes(message.author.id)) return;
 
   if (!data.activity[message.author.id]) {
     data.activity[message.author.id] = { messages: 0, voiceMinutes: 0 };
@@ -604,7 +604,6 @@ client.on("voiceStateUpdate", (oldState, newState) => {
   if (!member.roles.cache.has(ROLE_ID)) return;
 
   const data = loadData();
-  if (data.whitelist.includes(userId)) return;
 
   const wasTracked =
     !!oldState.channelId && !AFK_CHANNEL_IDS.includes(oldState.channelId);
